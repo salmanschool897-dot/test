@@ -32,7 +32,6 @@ def init_db():
             )
         """)
 
-        # Isi data awal hanya jika tabel masih kosong
         if conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0:
             conn.executemany(
                 "INSERT INTO orders (id, nama, berat, total, status, bayar) VALUES (?, ?, ?, ?, ?, ?)",
@@ -53,6 +52,18 @@ def init_db():
                 ],
             )
         conn.commit()
+
+
+def next_inv_id():
+    with get_conn() as conn:
+        rows = conn.execute("SELECT id FROM orders").fetchall()
+    nums = []
+    for r in rows:
+        try:
+            nums.append(int(r["id"].split("-")[1]))
+        except (IndexError, ValueError):
+            pass
+    return f"INV-{max(nums, default=0) + 1:02d}"
 
 
 def fetch_orders():
@@ -94,8 +105,7 @@ with tab1:
         if not nama.strip():
             st.warning("Nama pelanggan harus diisi!")
         else:
-            existing_orders = fetch_orders()
-            inv_id = f"INV-{len(existing_orders) + 1:02d}"
+            inv_id = next_inv_id()
             with get_conn() as conn:
                 conn.execute(
                     "INSERT INTO orders (id, nama, berat, total, status, bayar) VALUES (?, ?, ?, ?, ?, ?)",
@@ -107,7 +117,13 @@ with tab1:
 
 # --- TAB 2: TRACKING ---
 with tab2:
-    st.subheader("Status & Tracking Cucian")
+    col_head, col_btn = st.columns([3, 1])
+    with col_head:
+        st.subheader("Status & Tracking Cucian")
+    with col_btn:
+        if st.button("🔄 Refresh", key="refresh_tracking"):
+            st.rerun()
+
     orders = fetch_orders()
     if not orders:
         st.info("Belum ada order.")
@@ -162,7 +178,13 @@ with tab3:
 
 # --- TAB 4: LAPORAN ---
 with tab4:
-    st.subheader("Laporan Pemasukan")
+    col_head, col_btn = st.columns([3, 1])
+    with col_head:
+        st.subheader("Laporan Pemasukan")
+    with col_btn:
+        if st.button("🔄 Refresh", key="refresh_laporan"):
+            st.rerun()
+
     orders = fetch_orders()
     total_lunas = sum(o["total"] for o in orders if o["bayar"] == "Lunas")
     total_piutang = sum(o["total"] for o in orders if o["bayar"] == "Belum Bayar")
