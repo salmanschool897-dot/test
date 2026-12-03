@@ -119,3 +119,4 @@ with tab4:
                 if st.button("Lunasi", key=f"lunas_{i}"):
                     st.session_state.orders[i]['bayar'] = 'Lunas'
                     st.rerun()
+                    .
