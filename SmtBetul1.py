@@ -34,7 +34,6 @@ def init_db():
             )
         """)
 
-        # Pastikan kolom layanan ada jika tabel orders dibuat dari versi sebelumnya
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()]
         if "layanan" not in cols:
             conn.execute("ALTER TABLE orders ADD COLUMN layanan TEXT NOT NULL DEFAULT 'Cuci Komplit (Rp 6.000/kg)'")
@@ -83,7 +82,7 @@ def fetch_profile():
 init_db()
 st.title("🧺 Smart Laundry Sederhana")
 
-tab1, tab2, tab3, tab4 = st.tabs(["1. Kasir", "2. Tracking", "3. Riwayat", "4. Akun"])
+tab1, tab2, tab3, tab4 = st.tabs(["1. Kasir", "2. Laporan", "3. Tracking", "4. Akun"])
 urutan_status = ["Antrian", "Dicuci", "Siap Ambil", "Selesai"]
 layanan_dict = {
     "Cuci Komplit (Rp 6.000/kg)": 6000,
@@ -119,8 +118,42 @@ with tab1:
             st.success(f"Order {inv_id} berhasil disimpan ke database!")
             st.rerun()
 
-# --- TAB 2: TRACKING ---
+# --- TAB 2: LAPORAN KEUANGAN ---
 with tab2:
+    col_head, col_btn = st.columns([3, 1])
+    with col_head:
+        st.subheader("Laporan Keuangan")
+    with col_btn:
+        if st.button("🔄 Refresh", key="refresh_laporan"):
+            st.rerun()
+
+    orders = fetch_orders()
+    total_lunas = sum(o["total"] for o in orders if o["bayar"] == "Lunas")
+    total_piutang = sum(o["total"] for o in orders if o["bayar"] == "Belum Bayar")
+
+    c1, c2 = st.columns(2)
+    c1.metric("Total Lunas", f"Rp {total_lunas:,}".replace(",", "."))
+    c2.metric("Belum Bayar", f"Rp {total_piutang:,}".replace(",", "."))
+
+    st.divider()
+    st.write("### Daftar Transaksi")
+    for o in orders:
+        col1, col2 = st.columns([3, 1])
+        with col1:
+            st.text(f"{o['id']} | {o['nama']} | Rp {o['total']:,} | {o['bayar']}")
+        with col2:
+            if o["bayar"] == "Belum Bayar":
+                if st.button("Lunasi", key=f"lunas_{o['id']}"):
+                    with get_conn() as conn:
+                        conn.execute(
+                            "UPDATE orders SET bayar = ? WHERE id = ?",
+                            ("Lunas", o["id"]),
+                        )
+                        conn.commit()
+                    st.rerun()
+
+# --- TAB 3: TRACKING ---
+with tab3:
     col_head, col_btn = st.columns([3, 1])
     with col_head:
         st.subheader("Status & Tracking Cucian")
@@ -151,54 +184,6 @@ with tab2:
                         st.rerun()
                 else:
                     st.write("Selesai ✅")
-            st.divider()
-
-# --- TAB 3: RIWAYAT (HISTORY) ---
-with tab3:
-    col_head, col_btn = st.columns([3, 1])
-    with col_head:
-        st.subheader("Riwayat Pesanan Selesai")
-    with col_btn:
-        if st.button("🔄 Refresh", key="refresh_riwayat"):
-            st.rerun()
-
-    riwayat_orders = [o for o in fetch_orders() if o["status"] == "Selesai"]
-    if not riwayat_orders:
-        st.info("Belum ada pesanan yang berstatus Selesai.")
-    else:
-        for o in riwayat_orders:
-            total_rp = f"Rp {o['total']:,}".replace(",", ".")
-            st.markdown(f"**{o['id']} - {o['nama']}** | {o['layanan']} ({o['berat']} kg) — **{total_rp}**")
-            st.caption(f"Status: {o['status']} | Pembayaran: {o['bayar']}")
-
-            c1, c2 = st.columns(2)
-            with c1:
-                if st.button("🔁 Pesan Ulang", key=f"ulang_{o['id']}"):
-                    layanan_lama = o["layanan"] if o["layanan"] in layanan_dict else list(layanan_dict.keys())[0]
-                    harga_lama = layanan_dict[layanan_lama]
-                    berat_lama = int(o["berat"])
-                    total_baru = harga_lama * berat_lama
-                    inv_baru = next_inv_id()
-                    with get_conn() as conn:
-                        conn.execute(
-                            "INSERT INTO orders (id, nama, layanan, berat, total, status, bayar) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            (inv_baru, o["nama"], layanan_lama, berat_lama, total_baru, "Antrian", "Belum Bayar"),
-                        )
-                        conn.commit()
-                    st.success(f"Pesanan ulang dibuat dengan ID {inv_baru} (Status: Antrian).")
-                    st.rerun()
-
-            with c2:
-                with st.popover("🧾 Struk Digital"):
-                    st.markdown("### 🧾 STRUK DIGITAL SMART LAUNDRY")
-                    st.write(f"**No. Invoice:** {o['id']}")
-                    st.write(f"**Pelanggan:** {o['nama']}")
-                    st.write(f"**Layanan:** {o['layanan']}")
-                    st.write(f"**Berat:** {o['berat']} kg")
-                    st.write(f"**Total Bayar:** {total_rp}")
-                    st.write(f"**Status Pembayaran:** {o['bayar']}")
-                    st.write(f"**Status Cucian:** {o['status']}")
-
             st.divider()
 
 # --- TAB 4: AKUN (PROFILE) ---
