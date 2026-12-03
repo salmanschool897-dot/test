@@ -1,21 +1,71 @@
+import sqlite3
 import streamlit as st
 
 st.set_page_config(page_title="Smart Laundry Sederhana", layout="centered")
+DB_NAME = "smart_laundry.db"
 
-if "orders" not in st.session_state:
-    st.session_state.orders = [
-        {"id": "INV-01", "nama": "Andi", "berat": 3, "total": 18000, "status": "Dicuci", "bayar": "Lunas"},
-        {"id": "INV-02", "nama": "Siti", "berat": 5, "total": 20000, "status": "Siap Ambil", "bayar": "Belum Bayar"},
-    ]
 
-if "mesin" not in st.session_state:
-    st.session_state.mesin = [
-        {"nama": "Mesin 01", "aktif": True, "sisaMenit": 25, "suhu": "32°C"},
-        {"nama": "Mesin 02", "aktif": False, "sisaMenit": 0, "suhu": "28°C"},
-        {"nama": "Mesin 03", "aktif": True, "sisaMenit": 12, "suhu": "35°C"},
-        {"nama": "Mesin 04", "aktif": False, "sisaMenit": 0, "suhu": "27°C"},
-    ]
+def get_conn():
+    conn = sqlite3.connect(DB_NAME, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
 
+
+def init_db():
+    with get_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id TEXT PRIMARY KEY,
+                nama TEXT NOT NULL,
+                berat INTEGER NOT NULL,
+                total INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                bayar TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS mesin (
+                nama TEXT PRIMARY KEY,
+                aktif INTEGER NOT NULL,
+                sisa_menit INTEGER NOT NULL,
+                suhu TEXT NOT NULL
+            )
+        """)
+
+        # Isi data awal hanya jika tabel masih kosong
+        if conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0:
+            conn.executemany(
+                "INSERT INTO orders (id, nama, berat, total, status, bayar) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    ("INV-01", "Andi", 3, 18000, "Dicuci", "Lunas"),
+                    ("INV-02", "Siti", 5, 20000, "Siap Ambil", "Belum Bayar"),
+                ],
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM mesin").fetchone()[0] == 0:
+            conn.executemany(
+                "INSERT INTO mesin (nama, aktif, sisa_menit, suhu) VALUES (?, ?, ?, ?)",
+                [
+                    ("Mesin 01", 1, 25, "32°C"),
+                    ("Mesin 02", 0, 0, "28°C"),
+                    ("Mesin 03", 1, 12, "35°C"),
+                    ("Mesin 04", 0, 0, "27°C"),
+                ],
+            )
+        conn.commit()
+
+
+def fetch_orders():
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM orders").fetchall()]
+
+
+def fetch_mesin():
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM mesin ORDER BY nama").fetchall()]
+
+
+init_db()
 st.title("🧺 Smart Laundry Sederhana")
 
 tab1, tab2, tab3, tab4 = st.tabs(["1. Kasir", "2. Tracking", "3. Mesin IoT", "4. Laporan"])
@@ -44,24 +94,25 @@ with tab1:
         if not nama.strip():
             st.warning("Nama pelanggan harus diisi!")
         else:
-            inv_id = f"INV-{len(st.session_state.orders) + 1:02d}"
-            st.session_state.orders.append({
-                "id": inv_id,
-                "nama": nama.strip(),
-                "berat": berat,
-                "total": total_harga,
-                "status": "Antrian",
-                "bayar": bayar,
-            })
-            st.success(f"Order {inv_id} berhasil disimpan!")
+            existing_orders = fetch_orders()
+            inv_id = f"INV-{len(existing_orders) + 1:02d}"
+            with get_conn() as conn:
+                conn.execute(
+                    "INSERT INTO orders (id, nama, berat, total, status, bayar) VALUES (?, ?, ?, ?, ?, ?)",
+                    (inv_id, nama.strip(), berat, total_harga, "Antrian", bayar),
+                )
+                conn.commit()
+            st.success(f"Order {inv_id} berhasil disimpan ke database!")
+            st.rerun()
 
 # --- TAB 2: TRACKING ---
 with tab2:
     st.subheader("Status & Tracking Cucian")
-    if not st.session_state.orders:
+    orders = fetch_orders()
+    if not orders:
         st.info("Belum ada order.")
     else:
-        for i, o in enumerate(st.session_state.orders):
+        for o in orders:
             col1, col2 = st.columns([3, 1])
             with col1:
                 st.markdown(f"**{o['id']} - {o['nama']}** ({o['berat']} kg)")
@@ -69,8 +120,14 @@ with tab2:
             with col2:
                 idx_sekarang = urutan_status.index(o["status"])
                 if idx_sekarang < len(urutan_status) - 1:
-                    if st.button("Proses Lanjut", key=f"track_{i}"):
-                        st.session_state.orders[i]["status"] = urutan_status[idx_sekarang + 1]
+                    if st.button("Proses Lanjut", key=f"track_{o['id']}"):
+                        status_baru = urutan_status[idx_sekarang + 1]
+                        with get_conn() as conn:
+                            conn.execute(
+                                "UPDATE orders SET status = ? WHERE id = ?",
+                                (status_baru, o["id"]),
+                            )
+                            conn.commit()
                         st.rerun()
                 else:
                     st.write("Selesai ✅")
@@ -79,28 +136,36 @@ with tab2:
 # --- TAB 3: MESIN IoT ---
 with tab3:
     st.subheader("Monitoring Mesin Cuci (IoT)")
+    mesin_list = fetch_mesin()
     cols = st.columns(2)
-    for i, m in enumerate(st.session_state.mesin):
+    for i, m in enumerate(mesin_list):
         with cols[i % 2]:
+            aktif = bool(m["aktif"])
             st.markdown(f"### {m['nama']}")
-            status_teks = "🟢 BERJALAN" if m["aktif"] else "⚪ STANDBY"
+            status_teks = "🟢 BERJALAN" if aktif else "⚪ STANDBY"
             st.write(f"Status: {status_teks}")
-            st.write(f"Sisa Waktu: {m['sisaMenit']} min | Suhu: {m['suhu']}")
+            st.write(f"Sisa Waktu: {m['sisa_menit']} min | Suhu: {m['suhu']}")
 
-            label_btn = "Matikan" if m["aktif"] else "Mulai Cuci"
-            if st.button(label_btn, key=f"mesin_{i}"):
-                aktif_baru = not m["aktif"]
-                st.session_state.mesin[i]["aktif"] = aktif_baru
-                st.session_state.mesin[i]["sisaMenit"] = 45 if aktif_baru else 0
-                st.session_state.mesin[i]["suhu"] = "34°C" if aktif_baru else "28°C"
+            label_btn = "Matikan" if aktif else "Mulai Cuci"
+            if st.button(label_btn, key=f"mesin_{m['nama']}"):
+                aktif_baru = 0 if aktif else 1
+                sisa_baru = 45 if aktif_baru == 1 else 0
+                suhu_baru = "34°C" if aktif_baru == 1 else "28°C"
+                with get_conn() as conn:
+                    conn.execute(
+                        "UPDATE mesin SET aktif = ?, sisa_menit = ?, suhu = ? WHERE nama = ?",
+                        (aktif_baru, sisa_baru, suhu_baru, m["nama"]),
+                    )
+                    conn.commit()
                 st.rerun()
             st.divider()
 
 # --- TAB 4: LAPORAN ---
 with tab4:
     st.subheader("Laporan Pemasukan")
-    total_lunas = sum(o["total"] for o in st.session_state.orders if o["bayar"] == "Lunas")
-    total_piutang = sum(o["total"] for o in st.session_state.orders if o["bayar"] == "Belum Bayar")
+    orders = fetch_orders()
+    total_lunas = sum(o["total"] for o in orders if o["bayar"] == "Lunas")
+    total_piutang = sum(o["total"] for o in orders if o["bayar"] == "Belum Bayar")
 
     c1, c2 = st.columns(2)
     c1.metric("Total Lunas", f"Rp {total_lunas:,}".replace(",", "."))
@@ -108,12 +173,17 @@ with tab4:
 
     st.divider()
     st.write("### Daftar Transaksi")
-    for i, o in enumerate(st.session_state.orders):
+    for o in orders:
         col1, col2 = st.columns([3, 1])
         with col1:
             st.text(f"{o['id']} | {o['nama']} | Rp {o['total']:,} | {o['bayar']}")
         with col2:
             if o["bayar"] == "Belum Bayar":
-                if st.button("Lunasi", key=f"lunas_{i}"):
-                    st.session_state.orders[i]["bayar"] = "Lunas"
+                if st.button("Lunasi", key=f"lunas_{o['id']}"):
+                    with get_conn() as conn:
+                        conn.execute(
+                            "UPDATE orders SET bayar = ? WHERE id = ?",
+                            ("Lunas", o["id"]),
+                        )
+                        conn.commit()
                     st.rerun()
